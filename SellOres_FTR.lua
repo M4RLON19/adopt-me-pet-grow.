@@ -1,9 +1,9 @@
--- Sell Ores FTR | Panel independiente en español, v1.0
+-- Sell Ores FTR | Panel independiente en español, v1.1
 -- El motor de acciones es Selux / seltonmt, disponible en su repositorio original.
 -- No se redistribuye su código. Se consulta en tiempo de ejecución al pulsar iniciar.
 -- No está fijado a un commit: revisar el código original antes de usarlo.
 -- No es un cliente oficial de Roblox. No se ha probado dentro de Delta.
-local VERSION = '1.0'
+local VERSION = '1.1'
 local SOURCE = 'https://raw.githubusercontent.com/seltonmt012/sel01-rbx/main/games/sellores.lua'
 local PLACE = 122572082932179
 local KEY = '__FTR_SELL_PANEL'
@@ -74,9 +74,20 @@ local function makeAdapter(onConfig)
         icon=setmetatable({}, {__index=function() return '' end}),
         theme=setmetatable({}, {__index=function() return Color3.fromRGB(100,160,140) end})}
 end
+-- Solo los textos exactos del botón de omitir, no los saltos de tiempo ni compras.
+local function isSkipText(value)
+    if type(value) ~= 'string' then return false end
+    local clean=value:gsub('<[^>]*>',''):match('^%s*(.-)%s*$'):lower()
+    return clean=='skip' or clean=='saltar' or clean=='omitir'
+end
+local function isSkipButtonName(value)
+    if type(value)~='string' then return false end
+    local clean=value:lower():gsub('[%s_%-]','')
+    return clean=='skip' or clean=='skipbutton' or clean=='saltar' or clean=='saltarbutton'
+end
 -- Permite probar exclusivamente funciones puras con un intérprete Lua estándar.
 if rawget(_G,'__FTR_SELFTEST') == true then
-    return {apply=apply, compact=compact, finite=finite, payback=payback, furnaceModel=furnaceModel, duration=duration, makeAdapter=makeAdapter}
+    return {apply=apply, compact=compact, finite=finite, payback=payback, furnaceModel=furnaceModel, duration=duration, makeAdapter=makeAdapter,isSkipText=isSkipText,isSkipButtonName=isSkipButtonName}
 end
 local Players = game:GetService('Players')
 local UIS = game:GetService('UserInputService')
@@ -174,8 +185,77 @@ local function cameraTick()
         pcall(function() cam.CameraSubject=hum; cam.CameraType=Enum.CameraType.Custom end)
     end
 end
+-- El video muestra un botón Saltar durante toda la animación del mineral.
+-- No esperamos el denominador final: cambia fotograma a fotograma.
+local playerGui=plr:WaitForChild('PlayerGui',10)
+local skip={elapsed=0,button=nil,last=nil,wait=0,attempt=0}
+local function resetSkip()
+    skip.elapsed=0; skip.button=nil; skip.last=nil; skip.wait=0; skip.attempt=0
+end
+local function visibleSkip(btn)
+    if not btn or not btn.Parent or not playerGui or not btn:IsDescendantOf(playerGui) then return false end
+    local node=btn
+    while node and node~=playerGui do
+        if node:IsA('GuiObject') and not node.Visible then return false end
+        if node:IsA('LayerCollector') and not node.Enabled then return false end
+        node=node.Parent
+    end
+    if node~=playerGui then return false end
+    local cam=workspace.CurrentCamera
+    if not cam then return false end
+    local pos,sz,view=btn.AbsolutePosition,btn.AbsoluteSize,cam.ViewportSize
+    if sz.X<8 or sz.Y<8 or view.X<=0 or view.Y<=0 then return false end
+    local x,y=pos.X+sz.X/2,pos.Y+sz.Y/2
+    -- En el juego, Saltar aparece abajo a la derecha. No tocar otros botones.
+    return x>=view.X*0.60 and x<=view.X and y>=view.Y*0.50 and y<=view.Y
+end
+local function matchesSkip(btn)
+    if not btn:IsA('GuiButton') then return false end
+    if btn:IsA('TextButton') and (isSkipText(btn.Text) or isSkipText(btn.ContentText)) then return true end
+    -- El nombre interno puede estar en inglés aunque Roblox traduzca la pantalla.
+    if isSkipButtonName(btn.Name) then return true end
+    for _,child in ipairs(btn:GetChildren()) do
+        if child:IsA('TextLabel') and child.Visible and (isSkipText(child.Text) or isSkipText(child.ContentText)) then return true end
+    end
+    return false
+end
+local function fireSkipSignal(signal)
+    if not signal or type(getconnections)~='function' then return false end
+    local ok,connections=pcall(getconnections,signal)
+    if not ok or type(connections)~='table' then return false end
+    local fired=false
+    for _,connection in pairs(connections) do
+        local success,called=pcall(function()
+            if connection.Enabled==false or type(connection.Fire)~='function' then return false end
+            connection:Fire(); return true
+        end)
+        if success and called then fired=true end
+    end
+    return fired
+end
+local function skipTick(dt)
+    if not app.active or not playerGui then return end
+    skip.elapsed=skip.elapsed+dt; skip.wait=math.max(0,skip.wait-dt)
+    if skip.button and not visibleSkip(skip.button) then skip.button=nil; skip.last=nil; skip.wait=0; skip.attempt=0 end
+    if not skip.button then
+        if skip.elapsed<0.12 then return end
+        skip.elapsed=0
+        for _,node in ipairs(playerGui:GetDescendants()) do
+            if node:IsA('GuiButton') and visibleSkip(node) and matchesSkip(node) then skip.button=node; break end
+        end
+    end
+    local btn=skip.button
+    if not btn or skip.wait>0 then return end
+    if skip.last~=btn then skip.last=btn; skip.attempt=0 end
+    skip.attempt=skip.attempt+1; skip.wait=0.30
+    -- Alternar señales si la primera no cierra la pantalla. No se pulsa dos veces en el mismo ciclo.
+    local first,second=btn.MouseButton1Click,btn.Activated
+    if skip.attempt%2==0 then first,second=second,first end
+    if not fireSkipSignal(first) then fireSkipSignal(second) end
+end
 local function stop(msg)
     app.active=false
+    resetSkip()
     if app.cfg then apply(app.cfg,false) end
     cameraStop()
     paint()
@@ -316,6 +396,10 @@ local elapsed=0
 connect(RunService.Heartbeat,function(dt)
     if not app.alive then return end
     cameraTick()
+    local okSkip,errSkip=pcall(skipTick,dt)
+    if not okSkip then
+        if not app.skipWarned then warn('[FTR] Saltar: '..tostring(errSkip)); app.skipWarned=true end
+    end
     elapsed=elapsed+dt
     if elapsed>=1 then
         elapsed=0; resize()
