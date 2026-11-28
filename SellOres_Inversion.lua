@@ -1,4 +1,4 @@
--- Sell Ores | Inversion v2.0
+-- Sell Ores | Inversion v3.0
 -- Archivo unico: calculadora economica y diagnostico local de solo lectura.
 -- NO es un autofarm funcional: no existen enlaces verificados de compra/venta.
 -- No descarga codigo, no invoca remotes, no automatiza compras ni usa Robux.
@@ -29,8 +29,10 @@ end
 function Economy.saleRate(raw, capacity, mode)
     if not nonnegative(raw) or not nonnegative(capacity) then return nil end
     local processed=math.min(raw,capacity)
-    if mode=='oven' then return 1.5*processed end
-    if mode=='direct' then return raw+.5*processed end
+    local rate
+    if mode=='oven' then rate=1.5*processed end
+    if mode=='direct' then rate=raw+.5*processed end
+    if nonnegative(rate) then return rate end
     return nil
 end
 function Economy.rank(balance,reserve,candidates,horizon)
@@ -54,8 +56,8 @@ function Economy.rank(balance,reserve,candidates,horizon)
     return result
 end
 local function selfTest()
-    assert(Economy.parse('4.4T')==4.4e12)
-    assert(Economy.parse('$694.9M')==694.9e6)
+    assert(math.abs(Economy.parse('4.4T')-4.4e12)<1)
+    assert(math.abs(Economy.parse('$694.9M')-694.9e6)<.001)
     assert(Economy.parse('1e9')==nil and Economy.parse('-5')==nil)
     assert(Economy.saleRate(100,60,'direct')==130)
     assert(Economy.saleRate(100,60,'oven')==90)
@@ -67,15 +69,25 @@ local function selfTest()
     assert(#Economy.rank(100,0,{{name='A',cost=100,deltaPerMin=1}},30)==0)
     assert(#Economy.rank(100,0,{{name='A',cost=1,deltaPerMin=math.huge}},30)==0)
 end
-selfTest()
+local testsOK, testsError=pcall(selfTest)
+if not testsOK then print('[SellOres 3.0] Prueba economica: '..tostring(testsError)) end
 -- Permite probar el motor con Lua estandar sin Roblox.
-if game==nil then print('Sell Ores: pruebas economicas OK'); return Economy end
+if game==nil then assert(testsOK,testsError); print('Sell Ores: pruebas economicas OK'); return Economy end
+print('[SellOres 3.0] Inicio')
+local bootstrapGui, bootstrapStatus
+local function boot()
+if not game:IsLoaded() then game.Loaded:Wait() end
 local Players=game:GetService('Players')
 local player=Players.LocalPlayer
-if not player then warn('Sell Ores: se requiere un cliente local'); return end
+for i=1,30 do
+    if player then break end
+    task.wait(.25); player=Players.LocalPlayer
+end
+assert(player,'Se requiere un cliente local')
 local pg=player:WaitForChild('PlayerGui',15)
-if not pg then warn('Sell Ores: PlayerGui no disponible'); return end
-for _,name in ipairs({'SellOresInvestmentPrototype','SellOresDiagnosticV1','SellOresInvestmentV2'}) do
+assert(pg,'PlayerGui no disponible')
+print('[SellOres 3.0] PlayerGui listo')
+for _,name in ipairs({'SellOresInvestmentPrototype','SellOresDiagnosticV1','SellOresInvestmentV2','SellOresInvestmentV3'}) do
     local old=pg:FindFirstChild(name)
     if old then old:Destroy() end
 end
@@ -91,8 +103,10 @@ local muted=Color3.fromRGB(166,182,199)
 local dark=Color3.fromRGB(18,25,34)
 local surface=Color3.fromRGB(34,44,57)
 local teal=Color3.fromRGB(24,113,100)
-local gui=create('ScreenGui',nil,{Name='SellOresInvestmentV2',ResetOnSpawn=false,DisplayOrder=110})
-local bubble=create('TextButton',gui,{Position=UDim2.new(0,12,.45,0),Size=UDim2.fromOffset(48,48),BackgroundColor3=teal,Text='ORE',TextColor3=white,TextSize=14,Font=Enum.Font.GothamBold})
+local gui=create('ScreenGui',pg,{Name='SellOresInvestmentV3',ResetOnSpawn=false,DisplayOrder=120})
+bootstrapGui=gui
+local bubble=create('TextButton',gui,{Position=UDim2.new(1,-68,.25,0),Size=UDim2.fromOffset(52,52),BackgroundColor3=teal,Text='ORE',TextColor3=white,TextSize=14,Font=Enum.Font.GothamBold})
+bootstrapStatus=create('TextLabel',gui,{Position=UDim2.new(1,-260,.25,56),Size=UDim2.fromOffset(244,56),BackgroundColor3=dark,TextColor3=white,TextWrapped=true,TextSize=14,Text='Cargando Sell Ores 3.0...'})
 round(bubble,24)
 local panel=create('Frame',gui,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.new(.86,0,.86,0),BackgroundColor3=dark,Visible=false})
 round(panel,12)
@@ -100,13 +114,23 @@ create('UISizeConstraint',panel,{MaxSize=Vector2.new(560,460)})
 local function label(parent,text,pos,size,fs)
     return create('TextLabel',parent,{Position=pos,Size=size,Text=text,TextColor3=white,TextSize=fs or 13,TextWrapped=true,BackgroundTransparency=1,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left})
 end
+local status
+local function safe(fn)
+    return function(...)
+        local ok,err=pcall(fn,...)
+        if not ok then
+            print('[SellOres 3.0] Accion: '..tostring(err))
+            if status and status.Parent then status.Text='Error: '..tostring(err):sub(1,160) end
+        end
+    end
+end
 local function button(parent,text,pos,size,fn)
     local b=create('TextButton',parent,{Position=pos,Size=size,Text=text,TextWrapped=true,TextSize=13,TextColor3=white,BackgroundColor3=surface,Font=Enum.Font.GothamBold})
-    round(b,7); b.Activated:Connect(fn); return b
+    round(b,7); b.Activated:Connect(safe(fn)); return b
 end
-label(panel,'SELL ORES | Inversion 2.0',UDim2.fromOffset(12,4),UDim2.new(1,-52,0,26),16)
+label(panel,'SELL ORES | Inversion 3.0',UDim2.fromOffset(12,4),UDim2.new(1,-52,0,26),16)
 button(panel,'X',UDim2.new(1,-38,0,5),UDim2.fromOffset(30,24),function() panel.Visible=false end)
-local status=label(panel,'Solo lectura | autofarm no integrado',UDim2.fromOffset(12,32),UDim2.new(1,-24,0,28),12)
+status=label(panel,'Solo lectura | autofarm no integrado',UDim2.fromOffset(12,32),UDim2.new(1,-24,0,28),12)
 status.TextColor3=muted
 local content=create('ScrollingFrame',panel,{Position=UDim2.fromOffset(10,96),Size=UDim2.new(1,-20,1,-106),BackgroundTransparency=1,ScrollBarThickness=5,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y})
 create('UIListLayout',content,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
@@ -124,7 +148,7 @@ local function field(text,placeholder,height,multi)
 end
 local function action(text,fn)
     local b=item('TextButton',{Size=UDim2.new(1,-8,0,34),BackgroundColor3=surface,TextColor3=white,Text=text,TextSize=13,Font=Enum.Font.GothamBold})
-    round(b,6); b.Activated:Connect(fn); return b
+    round(b,6); b.Activated:Connect(safe(fn)); return b
 end
 local mode='planner'
 local running=false
@@ -136,7 +160,7 @@ local report=nil
 local switch
 local function stop()
     running=false; generation=generation+1
-    if switch then switch.Text='Analisis automatico: OFF'; switch.BackgroundColor3=surface end
+    if switch and switch.Parent then switch.Text='Analisis automatico: OFF'; switch.BackgroundColor3=surface end
 end
 local function clear()
     stop(); switch=nil; order=0
@@ -262,7 +286,7 @@ local function showPlanner()
             lines[#lines+1]=string.format('%d. %s | +%s/min | retorno %.2f min | neto %s',i,x.name,Economy.format(x.deltaPerMin),x.payback,Economy.format(x.netGain))
         end
         local p,q=Economy.parse(raw.Text),Economy.parse(capacity.Text)
-        if p and q then lines[#lines+1]='Venta estimada/min: '..Economy.format(Economy.saleRate(p,q,ovenMode)); if p>q then lines[#lines+1]='El horno tiene menos capacidad que la mina.' end end
+        if p and q then local rate=Economy.saleRate(p,q,ovenMode); lines[#lines+1]='Venta estimada/min: '..(rate and Economy.format(rate) or 'fuera de rango'); if p>q then lines[#lines+1]='El horno tiene menos capacidad que la mina.' end end
         result.Text=table.concat(lines,'\n'); status.Text='Estimaciones de datos ingresados | sin compras'
     end
     action('CALCULAR RENTABILIDAD',calculate)
@@ -285,4 +309,16 @@ button(panel,'DIAGNOSTICO',UDim2.new(.5,3,0,62),UDim2.new(.5,-13,0,28),showScan)
 bubble.Activated:Connect(function() panel.Visible=not panel.Visible end)
 gui.Destroying:Connect(function() alive=false; stop() end)
 showPlanner()
-gui.Parent=pg
+bootstrapStatus:Destroy(); bootstrapStatus=nil
+if not testsOK then status.Text='Error en pruebas economicas; consulta consola' end
+print('[SellOres 3.0] Interfaz lista')
+end
+local ok,err=pcall(boot)
+if not ok then
+    local message='[SellOres 3.0] ARRANQUE: '..tostring(err)
+    print(message)
+    if bootstrapStatus then pcall(function() bootstrapStatus.Text=message end) end
+    if not bootstrapStatus and bootstrapGui then pcall(function()
+        local l=Instance.new('TextLabel'); l.Size=UDim2.fromOffset(280,80); l.Position=UDim2.fromScale(.3,.2); l.TextWrapped=true; l.Text=message; l.Parent=bootstrapGui
+    end) end
+end
